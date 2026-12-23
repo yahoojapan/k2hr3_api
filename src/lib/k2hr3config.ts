@@ -856,11 +856,15 @@ export class r3ApiConfig
 				// 'false' -> false(boolean)
 				// 'gzip'  -> 'gzip'(string)
 				// other   -> false(boolean)
-				compress: 	('true'  === rawopt.compress ? true : 'false' === rawopt.compress ? false : 'gzip'  === rawopt.compress ? 'gzip' : false),
+				compress:	('true' === rawopt.compress ? true : 'false' === rawopt.compress ? false : 'gzip' === rawopt.compress ? 'gzip' : false),
 				interval:	toIntervalNumber(rawopt.interval ?? '1d')
 			};
-			logstream = rotatefs.createStream(filename, opt);
-
+			if('number' === typeof opt.rotate && 0 < opt.rotate){
+				logstream = rotatefs.createStream(filename, { ...opt, rotate: opt.rotate });
+			}else{
+				const { rotate: _unused, ...optWithoutRotate } = opt;		// remove rotate in opt
+				logstream = rotatefs.createStream(filename, optWithoutRotate);
+			}
 		}catch(error){
 			let msg: string;
 			if(error instanceof Error){

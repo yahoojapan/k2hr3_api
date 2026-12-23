@@ -48,235 +48,36 @@ on:
 # Npm Trusted Publishing + OIDC
 #
 permissions:
-  contents: write
-  id-token: write
+  contents: read
+  id-token: none
 
 #
 # Jobs
 #
 jobs:
+  #
+  # Normal build
+  #
   build:
-    runs-on: ubuntu-latest
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
-    strategy:
-      #
-      # do not stop jobs automatically if any of the jobs fail
-      #
-      fail-fast: false
+    uses: ./.github/workflows/ci_reusable_build.yml
 
-      matrix:
-        node-version: [22, 24]
+    secrets: inherit
 
-    steps:
-      #
-      # Checks-out your repository under $GITHUB_WORKSPACE, so your
-      # job can access it
-      #
-      - name: Checkout sources
-        uses: actions/checkout@v6
+  #
+  # Release build(Publish)
+  #
+  release:
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
 
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v6
-        with:
-          node-version: ${{ matrix.node-version }}
+    permissions:
+      contents: write
+      id-token: write
 
-      #
-      # Set environments from secrets
-      #
-      # [NOTE] Secrets
-      # Use Secrets of organization or repository as parameters to
-      # pass to nodejs_helper.sh for building and packaging, .
-      #
-      # The available Secret variables are listed below:
-      #    GITHUB_TOKEN               : Github token(automatically set by github actions)
-      #    NODEJS_TYPE_VARS_FILE      : specify custom variables file
-      #    FORCE_PUBLISHER            : nodejs major version to publish packages
-      #    FORCE_NOT_PUBLISHER        : do not allow to publish any packages(for forked repository)
-      #    USE_PACKAGECLOUD_REPO      : true means using pacakgecloud.io repo, false is not using
-      #    PACKAGECLOUD_OWNER         : owner name as a pat of path to packagcloud.io for downloading
-      #    PACKAGECLOUD_DOWNLOAD_REPO : repo name as a pat of path to packagcloud.io for downloading
-      #    NPM_TOKEN                  : [Deprecated] The token for publishing to npm
-      #
-      # NPM Trusted Publisher for NPM package should be set, so you won't need
-      # to specify NPM_TOKEN.
-      # If you set NPM_TOKEN(not recommended), it will be used to publish.
-      # When publishing a package to an NPM repository, you need to upload the
-      #  package for the first time and then configure NPM Trusted Publisher.
-      # For this reason, specify NPM_TOKEN the first time you upload a package.
-      # From the second time onwards (after configuring NPM Trusted Publisher),
-      # delete NPM_TOKEN.
-      #
-      - name: Set environments from secrets
-        run: |
-          echo "ENV_GITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}"                             >> "${GITHUB_ENV}"
-          echo "ENV_NODEJS_TYPE_VARS_FILE=${{ secrets.NODEJS_TYPE_VARS_FILE }}"           >> "${GITHUB_ENV}"
-          echo "ENV_FORCE_PUBLISHER=${{ secrets.FORCE_PUBLISHER }}"                       >> "${GITHUB_ENV}"
-          echo "ENV_FORCE_NOT_PUBLISHER=${{ secrets.FORCE_NOT_PUBLISHER }}"               >> "${GITHUB_ENV}"
-          echo "ENV_USE_PACKAGECLOUD_REPO=${{ secrets.USE_PACKAGECLOUD_REPO }}"           >> "${GITHUB_ENV}"
-          echo "ENV_PACKAGECLOUD_OWNER=${{ secrets.PACKAGECLOUD_OWNER }}"                 >> "${GITHUB_ENV}"
-          echo "ENV_PACKAGECLOUD_DOWNLOAD_REPO=${{ secrets.PACKAGECLOUD_DOWNLOAD_REPO }}" >> "${GITHUB_ENV}"
-          echo "ENV_NPM_TOKEN=${{ secrets.NPM_TOKEN }}"                                   >> "${GITHUB_ENV}"
+    uses: ./.github/workflows/ci_reusable_build.yml
 
-      #
-      # Set environments from special variables
-      #
-      # This is the only way to control "min-release-age" when running GitHub Actions,
-      # and it is required only for forked repositories or emergency pull requests.
-      #
-      # [Not PRs]
-      # For operations other than PRs, the value of the "FORCE_MIN_RELEASE_AGE" Github
-      # Actions Variable configured in the repository is referenced.
-      # If this variable is not defined, the default value is used as the "min-release-age".
-      #
-      #    FORCE_MIN_RELEASE_AGE      : Specify a value for the min-release-age setting.
-      #                                 However, do not configure this value unless there
-      #                                 is a special circumstance.
-      #
-      # [PRs]
-      # In the case of a PR, only repository owners and members can bypass the 
-      # "min-release-age" setting.
-      # However, this applies only when a specific keyword is included in the PR body.
-      #
-      - name: Control npm minimum release age
-        run: |
-          ASSOC="${{ github.event.pull_request.author_association }}"
-          if [ "${{ github.event_name }}" = "pull_request" ] && { [ "$ASSOC" = "OWNER" ] || [ "$ASSOC" = "MEMBER" ]; } && echo "${{ github.event.pull_request.body }}" | grep -q "/skip-package-age-limit"; then
-            echo "ENV_FORCE_MIN_RELEASE_AGE=0"                                 >> "${GITHUB_ENV}"
-          else
-            echo "ENV_FORCE_MIN_RELEASE_AGE=${{ vars.FORCE_MIN_RELEASE_AGE }}" >> "${GITHUB_ENV}"
-          fi
-
-      #
-      # Run building and packaging helper
-      #
-      - name: Run building and packaging
-        run: |
-          /bin/sh -c "$GITHUB_WORKSPACE/.github/workflows/nodejs_helper.sh -node ${{ matrix.node-version }}"
-
-  dockerimage:
-    runs-on: ubuntu-latest
-    needs: build
-
-    #
-    # build matrix for containers
-    #
-    strategy:
-      #
-      # do not stop jobs automatically if any of the jobs fail
-      #
-      fail-fast: false
-
-      #
-      # matrix for containers
-      #
-      matrix:
-        #
-        # Specify the "baseimage" in the following format:
-        #    <base image tag>,<base dev image tag>,<OS tag name>(,<default tag flag>)
-        #
-        # <base image tag>:     specify the Docker image name(ex. "alpine:latest")
-        # <base dev image tag>: specify the Docker image name(ex. "alpine:latest")
-        # <OS tag name>:        OS tag attached to the created Docker image
-        # <default tag flag>:   If you want to use the created Docker image as the default image, specify "default".
-        #
-        imageinfo:
-          - alpine:3.24,alpine:3.24,alpine,default
-          - ubuntu:26.04,ubuntu:26.04,ubuntu
-
-    #
-    # Run building and pushing helper
-    #
-    steps:
-      - name: Checkout sources
-        uses: actions/checkout@v6
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      #
-      # Login to avoid the Docker Hub rate limit
-      #
-      # Github Secret cannot be read in the case of Pull Request, so that process
-      # here will fail, so we need to skip it. Even if we skip this process, if we
-      # are using the official Runner of Github Actions, the IP address rate will
-      # not be limited and we will not get an error.
-      # However, this restriction release is based on the contract between Github
-      # and DockerHub, so if we skip this process, we may get an error.
-      #
-      - name: Login to DockerHub
-        if: ${{ github.event_name != 'pull_request' }}
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKER_HUB_USERNAME }}
-          password: ${{ secrets.DOCKER_HUB_ACCESSTOKEN }}
-
-      #
-      # Set environments from secrets
-      #
-      # [NOTE] Secrets
-      # When passing parameters to docker_helper.sh in build and pusing,
-      # use Secret of organization or repository.
-      #
-      # By setting the correct values for the following variable names,
-      # they will be passed as parameters in docker_helper.sh.
-      #  * DOCKER_HUB_USERNAME        : Docker Hub username to read/push the docker images
-      #  * DOCKER_HUB_ACCESSTOKEN     : Docker Hub user's Access Token
-      #    DOCKER_HUB_ORG             : Docker Hub organization to push(ex. "antpickax")
-      #    IMAGETYPE_VARS_FILE        : specify custom variables file
-      #    FORCE_DOCKER_PUSH          : specify force push(true) or not push(false)
-      #    USE_PACKAGECLOUD_REPO      : true means using pacakgecloud.io repo, false is not using
-      #    PACKAGECLOUD_OWNER         : owner name as a part of path to packagcloud.io for publishing/downloading
-      #    PACKAGECLOUD_DOWNLOAD_REPO : repo name as a part of path to packagcloud.io for downloading
-      #
-      # [REQUIRED]
-      # DOCKER_HUB_USERNAME and DOCKER_HUB_ACCESSTOKEN is required to read and push docker images!
-      #
-      - name: Set docker image build environments from secrets
-        run: |
-          echo "ENV_DOCKER_IMAGE_INFO=${{ matrix.imageinfo }}"                            >> "${GITHUB_ENV}"
-          echo "ENV_IMAGE_NAMES=k2hr3-api"                                                >> "${GITHUB_ENV}"
-          echo "ENV_IMAGEVAR_FILE=${{ secrets.IMAGETYPE_VARS_FILE }}"                     >> "${GITHUB_ENV}"
-          echo "ENV_DOCKER_HUB_ORG=${{ secrets.DOCKER_HUB_ORG }}"                         >> "${GITHUB_ENV}"
-          echo "ENV_FORCE_PUSH=${{ secrets.FORCE_DOCKER_PUSH }}"                          >> "${GITHUB_ENV}"
-          echo "ENV_USE_PACKAGECLOUD_REPO=${{ secrets.USE_PACKAGECLOUD_REPO }}"           >> "${GITHUB_ENV}"
-          echo "ENV_PACKAGECLOUD_OWNER=${{ secrets.PACKAGECLOUD_OWNER }}"                 >> "${GITHUB_ENV}"
-          echo "ENV_PACKAGECLOUD_DOWNLOAD_REPO=${{ secrets.PACKAGECLOUD_DOWNLOAD_REPO }}" >> "${GITHUB_ENV}"
-
-      #
-      # Set environments from special variables
-      #
-      # This is the only way to control "min-release-age" when running GitHub Actions,
-      # and it is required only for forked repositories or emergency pull requests.
-      #
-      # [Not PRs]
-      # For operations other than PRs, the value of the "FORCE_MIN_RELEASE_AGE" Github
-      # Actions Variable configured in the repository is referenced.
-      # If this variable is not defined, the default value is used as the "min-release-age".
-      #
-      #    FORCE_MIN_RELEASE_AGE      : Specify a value for the min-release-age setting.
-      #                                 However, do not configure this value unless there
-      #                                 is a special circumstance.
-      #
-      # [PRs]
-      # In the case of a PR, only repository owners and members can bypass the 
-      # "min-release-age" setting.
-      # However, this applies only when a specific keyword is included in the PR body.
-      #
-      - name: Control npm minimum release age
-        run: |
-          ASSOC="${{ github.event.pull_request.author_association }}"
-          if [ "${{ github.event_name }}" = "pull_request" ] && { [ "$ASSOC" = "OWNER" ] || [ "$ASSOC" = "MEMBER" ]; } && echo "${{ github.event.pull_request.body }}" | grep -q "/skip-package-age-limit"; then
-            echo "ENV_FORCE_MIN_RELEASE_AGE=0"                                 >> "${GITHUB_ENV}"
-          else
-            echo "ENV_FORCE_MIN_RELEASE_AGE=${{ vars.FORCE_MIN_RELEASE_AGE }}" >> "${GITHUB_ENV}"
-          fi
-
-      #
-      # Run building and pushing
-      #
-      - name: Build and Push image to Docker Hub
-        run: |
-          ${GITHUB_WORKSPACE}/.github/workflows/docker_helper.sh
+    secrets: inherit
 
 #
 # Local variables:
